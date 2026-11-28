@@ -75,7 +75,7 @@ if IS_ADMIN then print("[Fantasma1l Hub] Modo: ADMIN - " .. MY_ROLE) end
 local ICON_ID          = "rbxassetid://72455921762458"
 local CUSTOM_ANIM_ID   = "rbxassetid://15489784732"
 local SKYLINE_MODEL_ID = 96341548276150
-local AURA_ANIM_ID     = "rbxassetid://106708015414624"
+local HDPAINEL_MODEL_ID = "857927023"   -- modelo colocado pelo ;hdpainel (só aparece pra você)
 local SUK_SHRINE       = "18726352770"
 local SUK_CUTS         = "17225837968"
 local SUK_AUDIO        = "rbxassetid://6590147536"
@@ -135,11 +135,12 @@ local activeScriptUsers  = { [LocalPlayer.Name] = true }
 local selectedPlayerName = LocalPlayer.Name
 local customChatText     = ""
 local isControlling      = false
-local auraTrack          = nil
 local flyWingsActive     = false
 local flyConnections     = {}
 local wingsModel, halo1Model, halo2Model
 local lifeformState      = { model = nil, active = false }
+local castigoState       = nil   -- { returnCFrame, oldWS, oldJP, conn } enquanto VOCÊ está preso no Castigo
+local CASTIGO_IMG_ID     = "131737343653758"   -- imagem que cobre os lados, o chão e o teto da caixa do Castigo
 
 -- ================== HELPERS ==================
 local function notify(t, txt)
@@ -560,8 +561,9 @@ end
 -- ================== C00LKIDD EFFECT ==================
 -- SKYBOX + logo c00lkidd espalhada no mapa. Vem do "Set Skybox" + "Decal Spam" do text_3,
 -- mas LEVE: só nas peças perto de você, em lotes (não trava) e dá pra desligar (;unc00lkidd).
-COOLKIDFX = { decals = {}, hiddenSky = {}, busy = false, token = 0, oldClock = nil, hint = nil, banner = nil,
-    HINT_TEXT = "join team c00lkidd!",   -- texto do Hint (vem do text_3)
+COOLKIDFX = { decals = {}, hiddenSky = {}, busy = false, token = 0, oldClock = nil, banner = nil, sound = nil,
+    HINT_TEXT = "join team c00lkidd!",   -- texto do Hint (TROQUE AQUI pelo hint novo)
+    MUSIC_ID = "102193217451832",       -- música que toca quando o c00lkidd Effect é ativado
     SKY_ID   = "8408806737",    -- skybox
     DECAL_ID = "157755295",     -- logo c00lkidd (preset "c00lkidd" do text_3)
     RADIUS   = 220,             -- só peças até essa distância de você (studs)
@@ -576,7 +578,7 @@ function COOLKIDFX.clear()
     if sk then pcall(function() sk:Destroy() end) end
     for _, old in ipairs(COOLKIDFX.hiddenSky) do pcall(function() old.Parent = Lighting end) end
     COOLKIDFX.hiddenSky = {}
-    if COOLKIDFX.hint then pcall(function() COOLKIDFX.hint:Destroy() end) COOLKIDFX.hint = nil end
+    if COOLKIDFX.sound then pcall(function() COOLKIDFX.sound:Stop() COOLKIDFX.sound:Destroy() end) COOLKIDFX.sound = nil end
     if COOLKIDFX.banner then pcall(function() COOLKIDFX.banner:Destroy() end) COOLKIDFX.banner = nil end
     if COOLKIDFX.oldClock then
         pcall(function() Lighting.ClockTime = COOLKIDFX.oldClock end)
@@ -608,15 +610,20 @@ local function executeCoolkidEffect()
     end)
     if COOLKIDFX.token ~= myToken then return end
 
-    -- 1.5) HINT (mensagem no topo da tela, igual ao Hint do text_3)
+    -- 1.5) MÚSICA (toca quando o efeito é ativado; para no ;unc00lkidd)
     pcall(function()
-        local h = Instance.new("Hint")          -- Hint clássico (se a engine ainda aceitar)
-        h.Name = "CoolkidHint"
-        h.Text = COOLKIDFX.HINT_TEXT
-        h.Parent = workspace
-        COOLKIDFX.hint = h
+        local snd = Instance.new("Sound")
+        snd.Name = "CoolkidMusic"
+        snd.SoundId = "rbxassetid://" .. COOLKIDFX.MUSIC_ID
+        snd.Volume = 3
+        snd.Looped = true
+        snd.Parent = game:GetService("SoundService")
+        snd:Play()
+        COOLKIDFX.sound = snd
     end)
-    pcall(function()                            -- barra no topo (garante que aparece em qualquer jogo)
+
+    -- 1.6) HINT (só a barra no topo da tela; o Hint clássico foi removido)
+    pcall(function()
         local pg = LocalPlayer:WaitForChild("PlayerGui")
         local sg = Instance.new("ScreenGui")
         sg.Name, sg.ResetOnSpawn, sg.IgnoreGuiInset, sg.DisplayOrder = "CoolkidHintBar", false, true, 999
@@ -678,7 +685,7 @@ local function executeCoolkidEffect()
             if i % COOLKIDFX.BATCH == 0 then task.wait() end
         end
         COOLKIDFX.busy = false
-        notify("c00lkidd Effect", "Skybox + logo + hint aplicados (" .. #COOLKIDFX.decals .. " decals).")
+        notify("c00lkidd Effect", "Skybox + logo + hint + música aplicados (" .. #COOLKIDFX.decals .. " decals).")
     end)
 end
 
@@ -3012,7 +3019,7 @@ end
 
 -- ================== EFEITOS VISÍVEIS PARA TODOS (JAIL / EXPLODE / ICE) ==================
 -- Antes só o alvo executava; agora TODO mundo com o script desenha o efeito no alvo.
-local BROADCAST_ACTIONS = { JAIL = true, UNJAIL = true, EXPLODE = true, ICE = true, UNICE = true }
+local BROADCAST_ACTIONS = { JAIL = true, UNJAIL = true, EXPLODE = true, ICE = true, UNICE = true, CASTIGO = true, UNCASTIGO = true }
 
 local function broadcastTargets(name)
     local list = {}
@@ -3068,6 +3075,88 @@ local function runBroadcast(action, senderName, targetName)
         elseif action == "UNJAIL" then
             local old = workspace:FindFirstChild("Jail_" .. plr.Name)
             if old then old:Destroy() end
+
+        elseif action == "CASTIGO" then
+            if thrp then
+                local old = workspace:FindFirstChild("Castigo_" .. plr.Name)
+                if old then old:Destroy() end
+
+                -- ponto no céu (bem longe do mapa, acima de onde o alvo está)
+                local center = Vector3.new(thrp.Position.X, 4500, thrp.Position.Z)
+                local hw, hh, hd = 7, 7, 7   -- metade do tamanho da caixa (interior ~14x14x14 studs)
+
+                local okImg, face = pcall(resolveImage, CASTIGO_IMG_ID)
+                if not okImg or not face or face == "" then face = "rbxassetid://" .. CASTIGO_IMG_ID end
+
+                local box = Instance.new("Model")
+                box.Name = "Castigo_" .. plr.Name
+
+                local function mkWall(size, pos, faces)
+                    local p = Instance.new("Part")
+                    p.Size, p.CFrame = size, CFrame.new(pos)
+                    p.Anchored, p.CanCollide, p.CanQuery, p.CanTouch = true, true, true, false
+                    p.Material, p.Color = Enum.Material.SmoothPlastic, Color3.fromRGB(20, 20, 20)
+                    p.Parent = box
+                    for _, f in ipairs(faces or {}) do
+                        local d = Instance.new("Decal")
+                        d.Face, d.Texture = f, face
+                        d.Parent = p
+                    end
+                    return p
+                end
+
+                -- paredes (4 lados com a imagem, visível de dentro e de fora)
+                mkWall(Vector3.new(1, hh * 2, hd * 2), center + Vector3.new( hw, 0, 0), {Enum.NormalId.Left, Enum.NormalId.Right})
+                mkWall(Vector3.new(1, hh * 2, hd * 2), center + Vector3.new(-hw, 0, 0), {Enum.NormalId.Left, Enum.NormalId.Right})
+                mkWall(Vector3.new(hw * 2, hh * 2, 1), center + Vector3.new(0, 0,  hd), {Enum.NormalId.Front, Enum.NormalId.Back})
+                mkWall(Vector3.new(hw * 2, hh * 2, 1), center + Vector3.new(0, 0, -hd), {Enum.NormalId.Front, Enum.NormalId.Back})
+                -- chão e teto (também com a imagem, visível de dentro e de fora)
+                mkWall(Vector3.new(hw * 2, 1, hd * 2), center + Vector3.new(0, -hh, 0), {Enum.NormalId.Top, Enum.NormalId.Bottom})
+                mkWall(Vector3.new(hw * 2, 1, hd * 2), center + Vector3.new(0,  hh, 0), {Enum.NormalId.Top, Enum.NormalId.Bottom})
+
+                box.Parent = workspace
+
+                -- só quem É o alvo fica realmente preso (cada cliente controla o próprio personagem)
+                if isMeTarget and thum and thum.Health > 0 then
+                    if not castigoState then
+                        castigoState = {
+                            returnCFrame = thrp.CFrame,
+                            oldWS = thum.WalkSpeed,
+                            oldJP = thum.JumpPower,
+                        }
+                    end
+                    thrp.AssemblyLinearVelocity = Vector3.zero
+                    thrp.CFrame = CFrame.new(center)
+                    thum.WalkSpeed, thum.JumpPower = 0, 0
+                    thrp.Anchored = true   -- obriga a ficar parado e preso dentro da caixa
+
+                    if castigoState.conn then castigoState.conn:Disconnect() end
+                    castigoState.conn = RunService.Heartbeat:Connect(function()
+                        -- vigia: se algo tirar o Anchored ou mover o personagem, ele é posto de volta no centro da caixa
+                        local c = LocalPlayer.Character
+                        local h = c and c:FindFirstChild("HumanoidRootPart")
+                        if not h then return end
+                        if not h.Anchored then h.Anchored = true end
+                        if (h.Position - center).Magnitude > 2 then h.CFrame = CFrame.new(center) end
+                    end)
+                end
+            end
+
+        elseif action == "UNCASTIGO" then
+            local old = workspace:FindFirstChild("Castigo_" .. plr.Name)
+            if old then old:Destroy() end
+
+            if isMeTarget and castigoState then
+                if castigoState.conn then castigoState.conn:Disconnect() end
+                if thrp and thum then
+                    thrp.Anchored = false
+                    thum.WalkSpeed = castigoState.oldWS or 16
+                    thum.JumpPower = castigoState.oldJP or 50
+                    thrp.AssemblyLinearVelocity = Vector3.zero
+                    thrp.CFrame = castigoState.returnCFrame   -- volta livremente pra onde estava
+                end
+                castigoState = nil
+            end
 
         elseif action == "EXPLODE" then
             if thrp then
@@ -5191,7 +5280,7 @@ do
     -- ======== EXPANSÃO VIA MODELO (TESTE) ========
     -- GOJO_USE_MODEL = true  -> usa o modelo do ID abaixo
     -- GOJO_USE_MODEL = false -> volta pra expansão ORIGINAL (cosmos azul + buraco negro)
-    GOJO_USE_MODEL  = true
+    GOJO_USE_MODEL  = false
     GOJO_MODEL_ID   = 16607857759
     GOJO_MODEL_HOLD = 12      -- segundos que você fica dentro do modelo
 
@@ -7015,14 +7104,12 @@ function executeActionLocally(action, senderName, extraArg)
 
     if action == "KILL" and hum then hum.Health = 0
     elseif action == "KICK" then
-        -- kick SEM motivo (quem envia nunca se expulsa)
-        if senderName ~= LocalPlayer.Name then LocalPlayer:Kick("Expulso pelo Fantasma1l Hub.") end
+        -- kick SEM motivo (funciona em qualquer um que seja o alvo, inclusive em você mesmo, pra dar pra testar)
+        LocalPlayer:Kick("Expulso pelo Fantasma1l Hub.")
     elseif action == "KICKR" then
-        -- kick COM motivo (o texto vem em extraArg)
-        if senderName ~= LocalPlayer.Name then
-            local why = (extraArg and extraArg ~= "") and extraArg or "Expulso pelo Fantasma1l Hub."
-            LocalPlayer:Kick(why)
-        end
+        -- kick COM motivo (o texto vem em extraArg) - funciona em qualquer um que seja o alvo, inclusive em você mesmo
+        local why = (extraArg and extraArg ~= "") and extraArg or "Expulso pelo Fantasma1l Hub."
+        LocalPlayer:Kick(why)
     elseif action == "KILLPLUS" then
         -- kill forte: tira ForceField, arremessa pro alto e quebra o corpo
         if senderName ~= LocalPlayer.Name and char and hum then
@@ -7034,8 +7121,8 @@ function executeActionLocally(action, senderName, extraArg)
             hum.Health = 0
         end
     elseif action == "FLING" then
-        -- arremessa o alvo longe e mata (quem envia nunca é atingido)
-        if senderName ~= LocalPlayer.Name and hrp and hum then
+        -- arremessa o alvo longe e mata (funciona em qualquer um que seja o alvo, inclusive em quem mandou, pra dar pra testar)
+        if hrp and hum then
             task.spawn(function()
                 pcall(function()
                     for _, c in ipairs(char:GetChildren()) do
@@ -7174,9 +7261,16 @@ function executeActionLocally(action, senderName, extraArg)
             local old = pg:FindFirstChild("Screamer")
             if old then old:Destroy() end
             local ng = Instance.new("ScreenGui", pg)
-            ng.Name, ng.IgnoreGuiInset, ng.ResetOnSpawn = "Screamer", true, false
+            ng.Name, ng.IgnoreGuiInset, ng.ResetOnSpawn, ng.DisplayOrder = "Screamer", true, false, 1000
+            -- fundo preto cobrindo 100% da tela (garante que não sobra brecha nenhuma mesmo com o tremor)
+            local bg = Instance.new("Frame", ng)
+            bg.Size, bg.BorderSizePixel = UDim2.new(1, 0, 1, 0), 0
+            bg.BackgroundColor3, bg.ZIndex = Color3.new(0, 0, 0), 1
             local im = Instance.new("ImageLabel", ng)
-            im.Size, im.BackgroundTransparency = UDim2.new(1,0,1,0), 1
+            im.AnchorPoint = Vector2.new(0.5, 0.5)
+            im.Position = UDim2.new(0.5, 0, 0.5, 0)
+            im.Size = UDim2.new(1.2, 0, 1.2, 0)   -- maior que a tela: o tremor nunca mostra o jogo atrás
+            im.BackgroundTransparency, im.ZIndex = 1, 2
             im.Image, im.ScaleType = resolveImage(data.Img), Enum.ScaleType.Crop
             local s = Instance.new("Sound", ng)
             s.SoundId, s.Volume = data.Snd, 10
@@ -7184,7 +7278,7 @@ function executeActionLocally(action, senderName, extraArg)
             local st = tick()
             while tick() - st < 2.5 do
                 if not im.Parent then break end
-                im.Position = UDim2.new(0, math.random(-25,25), 0, math.random(-25,25))
+                im.Position = UDim2.new(0.5, math.random(-25,25), 0.5, math.random(-25,25))
                 im.Rotation = math.random(-3,3)
                 task.wait(0.04)
             end
@@ -7346,6 +7440,218 @@ task.spawn(function()
     end
 end)
 
+
+-- ================== DENÚNCIA + BAN DO HUB ==================
+-- * Qualquer um que use o painel pode denunciar (aba Configuração > Denúncia) -> vai pro Discord por webhook.
+-- * Só o DONO (Role = "DONO" na WHITELIST) vê os botões Banir / Desbanir.
+-- * Banir = o hub do banido toma Kick na hora (comando ;HUBBAN) e a lista fica salva no GitHub
+--   (hub_banidos.json) pra ele não conseguir usar o hub nunca mais. Precisa do token do GitHub
+--   (o mesmo do tlportser: arquivo fantasma_tlportser_token.txt) pra salvar a lista.
+HUBMOD = {
+    WEBHOOK   = "https://discord.com/api/webhooks/1576296240507785218/zSKymNes1vSIiZ-k4InUM59sgEhuLYYH0g_bd5vv95zY5xHvwbDRXyns9kQJdRUqfZBX",
+    OWNER_DISCORD_ID = "1504979957632204900",   -- recebe a menção (@) no Discord a cada denúncia
+    BAN_FILE  = "hub_banidos.json",
+    BAN_URL   = "https://raw.githubusercontent.com/feijaocomfarinha869-collab/Fantasma1l-hub/refs/heads/main/hub_banidos.json",
+    POLL      = 30,
+    KICK_MSG  = "Você foi banido do Fantasma1l Hub e não poderá mais usar o hub.",
+    banned    = {},          -- [nome em minúsculo] = true
+    bannedIds = {},          -- [UserId] = true
+    lastReport = 0,
+}
+
+function HUBMOD.isOwnerName(name)
+    if not name then return false end
+    local l = string.lower(tostring(name))
+    for n, d in pairs(WHITELIST) do
+        if d.Role == "DONO" and string.lower(n) == l then return true end
+    end
+    return false
+end
+HUBMOD.IS_OWNER = HUBMOD.isOwnerName(LocalPlayer.Name)
+
+function HUBMOD.req()
+    return (syn and syn.request) or http_request or request or (http and http.request)
+end
+
+function HUBMOD.clean(t, max)
+    t = tostring(t or ""):gsub("[%c]", " "):gsub("@", "@\u{200B}"):gsub("`", "'")
+    if #t > (max or 200) then t = t:sub(1, max or 200) end
+    return t
+end
+
+function HUBMOD.kickIfBanned()
+    if HUBMOD.IS_OWNER then return end
+    if HUBMOD.banned[string.lower(LocalPlayer.Name)] or HUBMOD.bannedIds[LocalPlayer.UserId] then
+        LocalPlayer:Kick(HUBMOD.KICK_MSG)
+    end
+end
+
+function HUBMOD.fetch()
+    local HttpService = game:GetService("HttpService")
+    local ok, data = pcall(function()
+        return HttpService:JSONDecode(game:HttpGet(HUBMOD.BAN_URL .. "?t=" .. tostring(os.time())))
+    end)
+    if not ok or type(data) ~= "table" then return false end
+    for _, n in ipairs(data.names or {}) do HUBMOD.banned[string.lower(tostring(n))] = true end
+    for _, i in ipairs(data.ids or {}) do if tonumber(i) then HUBMOD.bannedIds[tonumber(i)] = true end end
+    return true
+end
+
+-- grava a lista no GitHub (só o dono, que tem o token)
+function HUBMOD.publish()
+    local req = HUBMOD.req()
+    if not req then return false, "executor sem request" end
+    local token = TLPORTSER_TOKEN
+    if (not token or token == "") and readfile then
+        local okR, t = pcall(readfile, "fantasma_tlportser_token.txt")
+        if okR and type(t) == "string" then token = (t:gsub("%s+", "")) end
+    end
+    if not token or token == "" then return false, "sem token do GitHub" end
+    local HttpService = game:GetService("HttpService")
+    local names, ids = {}, {}
+    for n in pairs(HUBMOD.banned) do names[#names + 1] = n end
+    for i in pairs(HUBMOD.bannedIds) do ids[#ids + 1] = i end
+    table.sort(names) table.sort(ids)
+    local json = HttpService:JSONEncode({ names = names, ids = ids })
+    local api = "https://api.github.com/repos/" .. TLPORTSER_REPO .. "/contents/" .. HUBMOD.BAN_FILE
+    local headers = {
+        ["Authorization"] = "Bearer " .. token,
+        ["Accept"] = "application/vnd.github+json",
+        ["User-Agent"] = "FantasmaHub",
+        ["Content-Type"] = "application/json",
+    }
+    local sha
+    local okG, resG = pcall(req, { Url = api .. "?ref=" .. TLPORTSER_BRANCH, Method = "GET", Headers = headers })
+    if okG and resG and resG.StatusCode == 200 then
+        local okJ, j = pcall(function() return HttpService:JSONDecode(resG.Body) end)
+        if okJ and type(j) == "table" then sha = j.sha end
+    end
+    local body = { message = "banlist", content = TLPORTSER_B64(json), branch = TLPORTSER_BRANCH }
+    if sha then body.sha = sha end
+    local okP, resP = pcall(req, { Url = api, Method = "PUT", Headers = headers, Body = HttpService:JSONEncode(body) })
+    if okP and resP and (resP.StatusCode == 200 or resP.StatusCode == 201) then return true end
+    return false, "GitHub respondeu " .. tostring(okP and resP and resP.StatusCode or "erro")
+end
+
+-- DONO: bane (kick na hora em quem está no servidor + salva a lista)
+function HUBMOD.ban(name)
+    if not HUBMOD.IS_OWNER then return end
+    name = tostring(name or ""):gsub("^%s+", ""):gsub("%s+$", "")
+    if name == "" then notify("Ban", "Selecione um jogador.") return end
+    local low = string.lower(name)
+    if HUBMOD.isOwnerName(name) or low == string.lower(LocalPlayer.Name) then
+        notify("Ban", "Não dá pra banir o dono.") return
+    end
+    HUBMOD.banned[low] = true
+    local p = Players:FindFirstChild(name)
+    if p then HUBMOD.bannedIds[p.UserId] = true end
+    sendNetCmd(";HUBBAN " .. low)
+    notify("Ban", name .. " banido do hub. Salvando a lista...")
+    task.spawn(function()
+        local ok, why = HUBMOD.publish()
+        notify("Ban", ok and "Lista de banidos salva no GitHub." or ("Banido só neste momento (" .. tostring(why) .. ")."))
+    end)
+end
+
+function HUBMOD.unban(name)
+    if not HUBMOD.IS_OWNER then return end
+    name = tostring(name or ""):gsub("^%s+", ""):gsub("%s+$", "")
+    if name == "" then notify("Desbanir", "Digite o nome de quem vai ser desbanido.") return end
+    local low = string.lower(name)
+    HUBMOD.banned[low] = nil
+    local p = Players:FindFirstChild(name)
+    if p then HUBMOD.bannedIds[p.UserId] = nil end
+    sendNetCmd(";HUBUNBAN " .. low)
+    notify("Desbanir", name .. " desbanido. Salvando a lista...")
+    task.spawn(function()
+        local ok, why = HUBMOD.publish()
+        notify("Desbanir", ok and "Lista de banidos salva no GitHub." or ("Não consegui salvar (" .. tostring(why) .. ")."))
+    end)
+end
+
+-- recebe ;HUBBAN / ;HUBUNBAN (só vale se quem mandou for o dono)
+function HUBMOD.onNet(action, senderName, target)
+    if not target or not HUBMOD.isOwnerName(senderName) then return end
+    local low = string.lower(target)
+    if action == "HUBBAN" then
+        HUBMOD.banned[low] = true
+        HUBMOD.kickIfBanned()
+    else
+        HUBMOD.banned[low] = nil
+    end
+end
+
+-- DENÚNCIA -> Discord (webhook): foto de perfil, nick e motivo
+function HUBMOD.report(targetName, reason, extra)
+    if os.clock() - HUBMOD.lastReport < 60 then
+        notify("Denúncia", "Espere " .. math.ceil(60 - (os.clock() - HUBMOD.lastReport)) .. "s pra enviar outra.") return
+    end
+    targetName = tostring(targetName or "")
+    if targetName == "" then notify("Denúncia", "Selecione o alvo da denúncia.") return end
+    local motivo = reason
+    if reason == "Outros" then
+        extra = tostring(extra or ""):gsub("^%s+", ""):gsub("%s+$", "")
+        if extra == "" then notify("Denúncia", "Escreva o motivo no campo 'Outros'.") return end
+        motivo = "Outros: " .. extra
+    end
+    HUBMOD.lastReport = os.clock()
+    task.spawn(function()
+        local HttpService = game:GetService("HttpService")
+        local req = HUBMOD.req()
+        if not req then notify("Denúncia", "Seu executor não tem request/http_request.") HUBMOD.lastReport = 0 return end
+        local uid
+        local tp = Players:FindFirstChild(targetName)
+        if tp then uid = tp.UserId else pcall(function() uid = Players:GetUserIdFromNameAsync(targetName) end) end
+        local img
+        if uid then
+            pcall(function()
+                local r = HttpService:JSONDecode(game:HttpGet(
+                    "https://thumbnails.roblox.com/v1/users/avatar-headshot?userIds=" .. uid .. "&size=150x150&format=Png"))
+                img = r and r.data and r.data[1] and r.data[1].imageUrl
+            end)
+        end
+        local embed = {
+            title = "🚨 Nova denúncia",
+            color = 15158332,
+            fields = {
+                { name = "Jogador denunciado", value = "`" .. HUBMOD.clean(targetName, 50) .. "`" .. (uid and (" (ID " .. uid .. ")") or ""), inline = true },
+                { name = "Denunciado por", value = "`" .. HUBMOD.clean(LocalPlayer.Name, 50) .. "`", inline = true },
+                { name = "Motivo da denúncia", value = HUBMOD.clean(motivo, 300), inline = false },
+            },
+            footer = { text = "Fantasma1l Hub" },
+            timestamp = DateTime.now():ToIsoDate(),
+        }
+        if img then embed.thumbnail = { url = img } end
+        local payload = {
+            username = "Denúncias - Fantasma1l Hub",
+            content = "<@" .. HUBMOD.OWNER_DISCORD_ID .. ">",
+            allowed_mentions = { users = { HUBMOD.OWNER_DISCORD_ID } },
+            embeds = { embed },
+        }
+        local ok, res = pcall(req, {
+            Url = HUBMOD.WEBHOOK, Method = "POST",
+            Headers = { ["Content-Type"] = "application/json" },
+            Body = HttpService:JSONEncode(payload),
+        })
+        local code = ok and res and res.StatusCode
+        if code == 200 or code == 204 then
+            notify("Denúncia", "Denúncia enviada!")
+        else
+            HUBMOD.lastReport = 0
+            notify("Denúncia", "Falhou ao enviar (" .. tostring(code or "erro") .. ").")
+        end
+    end)
+end
+
+-- confere a lista de banidos ao entrar e de tempos em tempos
+task.spawn(function()
+    task.wait(2)
+    while true do
+        if HUBMOD.fetch() then HUBMOD.kickIfBanned() end
+        task.wait(HUBMOD.POLL)
+    end
+end)
+
 -- ================== REDE (PREFIXO ;) ==================
 local recentNet = {}
 local function isMe(t)
@@ -7422,6 +7728,11 @@ function processNetMessage(msg, senderName)
 
     if action ~= "PING" and action ~= "PONG" then
         if REQUIRE_WHITELIST and senderName ~= LocalPlayer.Name and not WHITELIST[senderName] then return end
+    end
+
+    if action == "HUBBAN" or action == "HUBUNBAN" then
+        HUBMOD.onNet(action, senderName, target)
+        return
     end
 
     -- >>> COMANDOS CURTOS DOS MUNDOS: ;backrooms nome | ;unbackrooms [nome] | ;poolrooms | ;level188 | ;salabranca | ;ilhadoblox | ;brainrot
@@ -7598,15 +7909,59 @@ local function spawnSkyline(targetName)
     end)
 end
 
-local function toggleAura()
+-- ================== HD PAINEL (modelo 857927023 - só aparece pra você) ==================
+HDPAINEL = { model = nil }
+
+function HDPAINEL.spawn()
+    if HDPAINEL.model then pcall(function() HDPAINEL.model:Destroy() end) HDPAINEL.model = nil end
     local char = LocalPlayer.Character
-    if not char then return end
-    if auraTrack then auraTrack:Stop() auraTrack = nil notify("Aura", "Off")
-    else
-        auraTrack = safePlayAnimation(char, AURA_ANIM_ID)
-        if auraTrack then auraTrack.Looped = true notify("Aura", "On") end
+    local hrp = char and char:FindFirstChild("HumanoidRootPart")
+    if not hrp then notify("HD Painel", "Personagem não encontrado.") return end
+
+    task.spawn(function()
+        local ok, objs = pcall(function() return game:GetObjects("rbxassetid://" .. HDPAINEL_MODEL_ID) end)
+        if not (ok and objs and #objs > 0) then
+            ok, objs = pcall(function()
+                local m = game:GetService("InsertService"):LoadAsset(tonumber(HDPAINEL_MODEL_ID))
+                return m:GetChildren()
+            end)
+        end
+        if not (ok and objs and #objs > 0) then
+            notify("HD Painel", "Não consegui carregar o modelo " .. HDPAINEL_MODEL_ID .. ".")
+            return
+        end
+
+        local panel = objs[1]
+        if not panel:IsA("Model") then
+            local m = Instance.new("Model")
+            for _, o in ipairs(objs) do o.Parent = m end
+            panel = m
+        end
+        panel.Name = "HDPainel"
+        if not panel.PrimaryPart then panel.PrimaryPart = panel:FindFirstChildWhichIsA("BasePart", true) end
+        for _, p in ipairs(panel:GetDescendants()) do
+            if p:IsA("BasePart") then p.Anchored = true end
+        end
+
+        panel.Parent = workspace
+        -- aparece bem na sua frente, na sua altura
+        local cf = hrp.CFrame * CFrame.new(0, 0, -10)
+        pcall(function() panel:PivotTo(cf) end)
+
+        HDPAINEL.model = panel
+        notify("HD Painel", "Colocado na sua frente.")
+    end)
+end
+
+function HDPAINEL.clear()
+    if HDPAINEL.model then
+        pcall(function() HDPAINEL.model:Destroy() end)
+        HDPAINEL.model = nil
+        notify("HD Painel", "Removido.")
     end
 end
+
+-- (função Aura removida)
 
 -- ================== GOJO: BOLAS VERMELHA + AZUL (visual, sem dano) ==================
 FantasmaGojoBall = {
@@ -7650,80 +8005,6 @@ function FantasmaGojoBall.loadBall(id, size)
         if maxDim > 0 then pcall(function() m:ScaleTo(size / maxDim) end) end
     end
     return m
-end
-
-local function giveGojo()
-    local char = LocalPlayer.Character
-    local hrp = char and char:FindFirstChild("HumanoidRootPart")
-    if not char or not hrp then return end
-    local t = Instance.new("Tool")
-    t.Name, t.RequiresHandle = "Vazio Roxo", false
-    t.Parent = LocalPlayer:FindFirstChild("Backpack") or char
-    t.Activated:Connect(function()
-        FantasmaGojoBall.clickAnim(char)
-        task.spawn(function()
-            local folder = Instance.new("Folder")
-            folder.Name = "GojoCharge"
-            folder.Parent = workspace
-
-            local red = FantasmaGojoBall.loadBall(FantasmaGojoBall.RED_ID, 1.6)
-            local blue = FantasmaGojoBall.loadBall(FantasmaGojoBall.BLUE_ID, 1.6)
-            if not red or not blue then
-                if red then red:Destroy() end
-                if blue then blue:Destroy() end
-                folder:Destroy()
-                return
-            end
-            red.Parent, blue.Parent = folder, folder
-
-            local DURATION = 1.1
-            local t0 = os.clock()
-            local cn
-            cn = RunService.RenderStepped:Connect(function()
-                local c = LocalPlayer.Character
-                local h = c and c:FindFirstChild("HumanoidRootPart")
-                if not h or not red.Parent then
-                    if cn then cn:Disconnect() end
-                    return
-                end
-                local a = math.clamp((os.clock() - t0) / DURATION, 0, 1)
-                local backCF = h.CFrame * CFrame.new(-1.3, 0.3, 1.8)
-                local backCF2 = h.CFrame * CFrame.new(1.3, 0.3, 1.8)
-                local handCF = h.CFrame * CFrame.new(-0.6, -0.5, -1.6)
-                local handCF2 = h.CFrame * CFrame.new(0.6, -0.5, -1.6)
-                red:PivotTo(backCF:Lerp(handCF, a * a))
-                blue:PivotTo(backCF2:Lerp(handCF2, a * a))
-                if a >= 1 then
-                    if cn then cn:Disconnect() end
-                end
-            end)
-
-            task.wait(DURATION + 0.05)
-            pcall(function() red:Destroy() end)
-            pcall(function() blue:Destroy() end)
-            pcall(function() folder:Destroy() end)
-
-            local hrp2 = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
-            if not hrp2 then return end
-            local p = fetchAssetAsModel(FantasmaGojoBall.BALL_ID)
-            if p and p.PrimaryPart then
-                pcall(function() p:ScaleTo(170) end)   -- um pouco menor que o original (300)
-                for _, x in ipairs(p:GetDescendants()) do
-                    if x:IsA("BasePart") then x.Anchored, x.CanCollide = true, false end
-                end
-                p:PivotTo(hrp2.CFrame * CFrame.new(0, 2, -14))
-                p.Parent = workspace
-                local dir = hrp2.CFrame.LookVector
-                local cn2
-                cn2 = RunService.RenderStepped:Connect(function(dt)
-                    if p and p.Parent then p:PivotTo(p:GetPivot() + dir * 150 * dt)
-                    else cn2:Disconnect() end
-                end)
-                task.delay(4, function() if cn2 then cn2:Disconnect() end if p then p:Destroy() end end)
-            end
-        end)
-    end)
-    notify("Gojo", "Ativado!")
 end
 
 -- ================== GONER PLAYER ==================
@@ -9494,11 +9775,11 @@ else
     local Window = WindUI:CreateWindow({
         Title        = HUB_NAME .. " | " .. HUB_VER,
         Author       = HUB_AUTHOR,
-        Icon         = "landmark",
+        Icon         = "ghost",
         Theme        = "Dark",
         Transparent  = true,
-        Size         = UDim2.fromOffset(560, 300),
-        SideBarWidth = 150,
+        Size         = UDim2.fromOffset(620, 400),
+        SideBarWidth = 160,
         HasOutline   = false,
         Resizable    = true,
         ScrollBarEnabled = true,
@@ -9508,7 +9789,7 @@ else
     pcall(function()
         Window:EditOpenButton({
             Title           = HUB_NAME .. " | Administrador",
-            Icon            = "landmark",
+            Icon            = "ghost",
             CornerRadius    = UDim.new(1, 0),
             StrokeThickness = 3,
             Color           = ColorSequence.new(
@@ -9570,8 +9851,8 @@ else
 
     local CATEGORIES = {
         {
-            name = "Admin Commands", icon = "landmark",
-            section = "Admin", sectionIcon = "user",
+            name = "Admin Commands", icon = "shield-check",
+            section = "Admin", sectionIcon = "settings-2",
             items = {
                 exec("kick",     "KICK"),
                 { kind = "input", title = "Motivo do Kick", placeholder = "Digite o motivo...",
@@ -9601,12 +9882,16 @@ else
                 exec("unice",    "UNICE"),
                 exec("jail",     "JAIL", true),
                 exec("unjail",   "UNJAIL", true),
+                exec("castigo",   "CASTIGO", true),
+                exec("uncastigo", "UNCASTIGO", true),
                 exec("explode",  "EXPLODE"),
                 exec("crash",    "CRASH"),
                 exec("bring",    "TP_TO_POS"),
                 exec("goto",     "TP_ME"),
                 exec("visible",  "VISIBLE"),
                 cmd(";skyline",  "Atropelar o Jogador com Skyline", function() spawnSkyline(selectedPlayerName) end),
+                cmd(";hdpainel",   "Colocar o HD Painel no jogo (só aparece pra você)", function() HDPAINEL.spawn() end),
+                cmd(";unhdpainel", "Remover o HD Painel", function() HDPAINEL.clear() end),
                 exec("kamui",    "KAMUI"),
                 cmd(";backrooms",   "Backrooms (Eu e o Alvo)", function()
                     WORLD.cast("BACKROOMS", selectedPlayerName)
@@ -9663,8 +9948,8 @@ else
             },
         },
         {
-            name = "Monstros", icon = "ghost",
-            section = "Monstros (vão atrás do alvo selecionado)", sectionIcon = "skull",
+            name = "Monstros", icon = "skull",
+            section = "Monstros (vão atrás do alvo selecionado)", sectionIcon = "footprints",
             items = {
                 cmd(";noli",   "Mandar o Noli perseguir e atacar o alvo", function()
                     NOLI.cast(selectedPlayerName)
@@ -9678,13 +9963,12 @@ else
             },
         },
         {
-            name = "Players Effect", icon = "monitor",
-            section = "Efeitos Especiais e Jumpscares", sectionIcon = "sparkles",
+            name = "Players Effect", icon = "wand-2",
+            section = "Efeitos Especiais e Jumpscares", sectionIcon = "flame",
             items = {
                 exec("jumps1", "JUMPSCARE_1"),
                 exec("jumps2", "JUMPSCARE_2"),
                 exec("jumps3", "JUMPSCARE_3"),
-                cmd(";aura",     "Ativar/Desativar Aura (animação)", function() toggleAura() end),
                 cmd(";flash",    "Flash (ligar/desligar)", function() toggleFX("FLASH") end),
                 cmd(";goldaura", "Aura Dourada (ligar/desligar)", function() toggleFX("AURA") end),
                 cmd(";brainrot",      "Roube um Brainrot (Eu e Alvo)", function()
@@ -9694,7 +9978,6 @@ else
                 cmd(";unbrainrot",    "Sair do Brainrot (tela preta e volta onde estava)", function()
                     WORLD.uncast("BRAINROT")
                 end),
-                cmd(";gojo",      "Modo Satoru Gojo", function() giveGojo() end),
                 cmd(";sukuna",    "Expansão de Domínio [Sukuna]", function() triggerCommand("SUKUNA_DOMAIN", "ALL") end),
                 cmd(";gojodominio", "Expansão de Domínio [Gojo] no jogador MAIS PRÓXIMO", function()
                     GOJO.cast("NEAREST")
@@ -9713,7 +9996,7 @@ else
             },
         },
         {
-            name = "Say / Command", icon = "pen-line",
+            name = "Say / Command", icon = "terminal",
             section = "Say / Command", sectionIcon = "message-square",
             items = {
                 { kind = "input", title = "Texto da Mensagem", placeholder = "Digite a frase...",
@@ -9737,8 +10020,8 @@ else
             },
         },
         {
-            name = "Authorized", icon = "shield-check",
-            section = "Authorized", sectionIcon = "shield",
+            name = "Authorized", icon = "key-round",
+            section = "Authorized", sectionIcon = "badge-check",
             items = {
                 cmd(";verificar", "Ver quem está usando o hub", function() FantasmaTag.verify() end),
                 cmd(";spawn", "Sair dos mundos (voltar ao spawn)", function() task.spawn(sair) end),
@@ -9800,7 +10083,7 @@ else
     -- ================== ABA MAPAS (ícones de mapa) ==================
     local TabMapas = Window:Tab({ Title = "Mapas", Icon = "map" })
     addTarget(TabMapas)
-    TabMapas:Section({ Title = "Mapas (você e o alvo entram juntos)", Icon = "map" })
+    TabMapas:Section({ Title = "Mapas (você e o alvo entram juntos)", Icon = "compass" })
 
     local lastMap = "BACKROOMS"
     local MAPAS = {
@@ -10027,7 +10310,7 @@ else
         end,
     })
 
-    TabCfg:Section({ Title = "Santuário do Sukuna", Icon = "landmark" })
+    TabCfg:Section({ Title = "Santuário do Sukuna", Icon = "flame" })
     TabCfg:Dropdown({
         Title  = "Direção do santuário",
         Desc   = "Se o santuário aparecer de lado ou de costas, troque aqui",
@@ -10037,6 +10320,68 @@ else
             SHRINE_YAW = tonumber(tostring(v):match("%d+")) or 0
         end,
     })
+
+    -- ---- Denúncia ----
+    do
+    TabCfg:Section({ Title = "Denúncia", Icon = "flag" })
+    local repTarget, repReason, repExtra = nil, "Abusou do admin", ""
+    do
+        local firstOther
+        for _, n in ipairs(getPlayerNames()) do
+            if n ~= LocalPlayer.Name then firstOther = n break end
+        end
+        repTarget = firstOther or LocalPlayer.Name
+        local repDD = TabCfg:Dropdown({
+            Title  = "Selecionar alvo",
+            Desc   = "Quem você quer denunciar",
+            Values = getPlayerNames(),
+            Value  = repTarget,
+            Callback = function(v) repTarget = v end,
+        })
+        table.insert(dropdowns, repDD)
+    end
+    TabCfg:Dropdown({
+        Title  = "Motivo da denúncia",
+        Desc   = "O que o jogador fez",
+        Values = { "Abusou do admin", "Palavrão", "Outros" },
+        Value  = "Abusou do admin",
+        Callback = function(v) repReason = v end,
+    })
+    TabCfg:Input({
+        Title = "Outros (escreva o motivo)",
+        Placeholder = "Só preencha se escolheu Outros...",
+        Callback = function(t) repExtra = t end,
+    })
+    TabCfg:Button({
+        Title = "Enviar denúncia",
+        Desc  = "Manda a denúncia pro Discord (foto de perfil, nick e motivo)",
+        Icon  = "send",
+        Callback = function() HUBMOD.report(repTarget, repReason, repExtra) end,
+    })
+
+    -- ---- Moderação (só o dono vê) ----
+    if HUBMOD.IS_OWNER then
+        TabCfg:Section({ Title = "Moderação (só dono)", Icon = "gavel" })
+        TabCfg:Button({
+            Title = "Banir do hub",
+            Desc  = "Bane o alvo selecionado na Denúncia: ele toma kick e não usa mais o hub",
+            Icon  = "ban",
+            Callback = function() HUBMOD.ban(repTarget) end,
+        })
+        local unbanName = ""
+        TabCfg:Input({
+            Title = "Nome de quem vai ser desbanido",
+            Placeholder = "Nick do Roblox...",
+            Callback = function(t) unbanName = t end,
+        })
+        TabCfg:Button({
+            Title = "Desbanir do hub",
+            Desc  = "Libera o nick digitado acima pra usar o hub de novo",
+            Icon  = "user-check",
+            Callback = function() HUBMOD.unban(unbanName) end,
+        })
+    end
+    end -- fim Denúncia
 
     pcall(function() Window:SelectTab(1) end)
 
@@ -10055,4 +10400,3 @@ else
 end
 
 end -- fim IS_ADMIN
-
