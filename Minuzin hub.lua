@@ -453,8 +453,7 @@ local function ToggleESP(estado)
                     if lbl then
                         lbl.TextColor3 = cor
                         if stunado then
-                            lbl.Text = string.format("[⚡ STUNNED ⚡]
-%s | HP: %d | %dm", plr.DisplayName, math.floor(hum.Health), dist)
+                            lbl.Text = string.format("[⚡ STUNNED ⚡]\n%s | HP: %d | %dm", plr.DisplayName, math.floor(hum.Health), dist)
                         else
                             lbl.Text = string.format("%s | HP: %d | %dm", plr.DisplayName, math.floor(hum.Health), dist)
                         end
@@ -496,8 +495,7 @@ if WindUI then
         local TabInicio = Window:Tab({ Title = "Início", Icon = "home" })
         TabInicio:Paragraph({
             Title = "Minuzin Hub - Drone Universal FE",
-            Desc = "Dono: minuzin
-Discord: https://discord.gg/GY2FRPtJF"
+            Desc = "Dono: minuzin\nDiscord: https://discord.gg/GY2FRPtJF"
         })
         TabInicio:Button({
             Title = "Copiar Link do Discord",
@@ -586,8 +584,7 @@ if not abriuWindUI then
     Titulo.Size = UDim2.new(1, -40, 0, 44)
     Titulo.Position = UDim2.new(0, 10, 0, 0)
     Titulo.BackgroundTransparency = 1
-    Titulo.Text = "Minuzin Hub | Dono: minuzin
-discord.gg/GY2FRPtJF"
+    Titulo.Text = "Minuzin Hub | Dono: minuzin\ndiscord.gg/GY2FRPtJF"
     Titulo.TextColor3 = Color3.fromRGB(255, 255, 255)
     Titulo.Font = Enum.Font.GothamBold
     Titulo.TextSize = 12
