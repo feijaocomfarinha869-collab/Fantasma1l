@@ -3053,24 +3053,25 @@ local function runBroadcast(action, senderName, targetName)
                 if old then old:Destroy() end
                 local cage = Instance.new("Model")
                 cage.Name = "Jail_" .. plr.Name
-                local cf = thrp.CFrame
+                -- cubo roxo, do mesmo tamanho pros 3 lados, com o chão na altura dos pés
+                local N, T = 8, 0.5
+                local pes = thrp.Position - Vector3.new(0, 3, 0)
+                local centro = CFrame.new(pes.X, pes.Y + N / 2, pes.Z)
                 for _, d in ipairs({
-                    {Vector3.new(6,1,6), cf * CFrame.new(0,-3.5,0)},
-                    {Vector3.new(6,1,6), cf * CFrame.new(0, 3.5,0)},
-                    {Vector3.new(1,6,6), cf * CFrame.new( 3,0,0)},
-                    {Vector3.new(1,6,6), cf * CFrame.new(-3,0,0)},
-                    {Vector3.new(6,6,1), cf * CFrame.new(0,0, 3)},
-                    {Vector3.new(6,6,1), cf * CFrame.new(0,0,-3)},
+                    { Vector3.new(N + T*2, T, N + T*2), Vector3.new(0, -(N/2 + T/2), 0) },   -- chão
+                    { Vector3.new(N + T*2, T, N + T*2), Vector3.new(0,  (N/2 + T/2), 0) },   -- teto
+                    { Vector3.new(T, N, N),             Vector3.new( (N/2 + T/2), 0, 0) },
+                    { Vector3.new(T, N, N),             Vector3.new(-(N/2 + T/2), 0, 0) },
+                    { Vector3.new(N + T*2, N, T),       Vector3.new(0, 0,  (N/2 + T/2)) },
+                    { Vector3.new(N + T*2, N, T),       Vector3.new(0, 0, -(N/2 + T/2)) },
                 }) do
                     local p = Instance.new("Part")
-                    p.Size, p.CFrame = d[1], d[2]
+                    p.Size, p.CFrame = d[1], centro * CFrame.new(d[2])
                     p.Color, p.Material = Color3.fromRGB(168, 85, 247), Enum.Material.Neon
                     p.Anchored, p.Transparency = true, 0.3
                     p.CanCollide = true
                     p.Parent = cage
                 end
-                cage.Parent = workspace
-            end
 
         elseif action == "UNJAIL" then
             local old = workspace:FindFirstChild("Jail_" .. plr.Name)
@@ -7441,12 +7442,8 @@ task.spawn(function()
 end)
 
 
--- ================== DENÚNCIA + BAN DO HUB ==================
--- * Qualquer um que use o painel pode denunciar (aba Configuração > Denúncia) -> vai pro Discord por webhook.
--- * Só o DONO (Role = "DONO" na WHITELIST) vê os botões Banir / Desbanir.
--- * Banir = o hub do banido toma Kick na hora (comando ;HUBBAN) e a lista fica salva no GitHub
---   (hub_banidos.json) pra ele não conseguir usar o hub nunca mais. Precisa do token do GitHub
---   (o mesmo do tlportser: arquivo fantasma_tlportser_token.txt) pra salvar a lista.
+-- ================== DENÚNCIA / BAN ==================
+-- denúncia vai pro discord, só o dono vê os botões de ban. lista fica no hub_banidos.json (github)
 HUBMOD = {
     WEBHOOK   = "https://discord.com/api/webhooks/1576296240507785218/zSKymNes1vSIiZ-k4InUM59sgEhuLYYH0g_bd5vv95zY5xHvwbDRXyns9kQJdRUqfZBX",
     OWNER_DISCORD_ID = "1504979957632204900",   -- recebe a menção (@) no Discord a cada denúncia
@@ -7488,16 +7485,33 @@ end
 
 function HUBMOD.fetch()
     local HttpService = game:GetService("HttpService")
+    -- banidos do painel html
+    local fbOk = false
+    if HUBTRACK and tostring(HUBTRACK.DB_URL or "") ~= "" then
+        local fb = tostring(HUBTRACK.DB_URL):gsub("/+$", "")
+        local okF, fd = pcall(function()
+            return HttpService:JSONDecode(game:HttpGet(fb .. "/banidos.json?t=" .. tostring(os.time())))
+        end)
+        if okF and type(fd) == "table" then
+            fbOk = true
+            for k, v in pairs(fd) do
+                HUBMOD.banned[string.lower(tostring(type(v) == "table" and v.nome or k))] = true
+                if type(v) == "table" and tonumber(v.id) and tonumber(v.id) > 0 then HUBMOD.bannedIds[tonumber(v.id)] = true end
+            end
+        elseif okF then
+            fbOk = true
+        end
+    end
     local ok, data = pcall(function()
         return HttpService:JSONDecode(game:HttpGet(HUBMOD.BAN_URL .. "?t=" .. tostring(os.time())))
     end)
-    if not ok or type(data) ~= "table" then return false end
+    if not ok or type(data) ~= "table" then return fbOk end
     for _, n in ipairs(data.names or {}) do HUBMOD.banned[string.lower(tostring(n))] = true end
     for _, i in ipairs(data.ids or {}) do if tonumber(i) then HUBMOD.bannedIds[tonumber(i)] = true end end
     return true
 end
 
--- grava a lista no GitHub (só o dono, que tem o token)
+-- salva a lista no github (precisa do token)
 function HUBMOD.publish()
     local req = HUBMOD.req()
     if not req then return false, "executor sem request" end
@@ -7533,7 +7547,7 @@ function HUBMOD.publish()
     return false, "GitHub respondeu " .. tostring(okP and resP and resP.StatusCode or "erro")
 end
 
--- DONO: bane (kick na hora em quem está no servidor + salva a lista)
+-- bane: kick na hora e salva a lista
 function HUBMOD.ban(name)
     if not HUBMOD.IS_OWNER then return end
     name = tostring(name or ""):gsub("^%s+", ""):gsub("%s+$", "")
@@ -7569,7 +7583,7 @@ function HUBMOD.unban(name)
     end)
 end
 
--- recebe ;HUBBAN / ;HUBUNBAN (só vale se quem mandou for o dono)
+-- ;HUBBAN / ;HUBUNBAN, só vale se vier do dono
 function HUBMOD.onNet(action, senderName, target)
     if not target or not HUBMOD.isOwnerName(senderName) then return end
     local low = string.lower(target)
@@ -7581,7 +7595,7 @@ function HUBMOD.onNet(action, senderName, target)
     end
 end
 
--- DENÚNCIA -> Discord (webhook): foto de perfil, nick e motivo
+-- denúncia pro discord
 function HUBMOD.report(targetName, reason, extra)
     if os.clock() - HUBMOD.lastReport < 60 then
         notify("Denúncia", "Espere " .. math.ceil(60 - (os.clock() - HUBMOD.lastReport)) .. "s pra enviar outra.") return
@@ -7628,6 +7642,16 @@ function HUBMOD.report(targetName, reason, extra)
             allowed_mentions = { users = { HUBMOD.OWNER_DISCORD_ID } },
             embeds = { embed },
         }
+        if HUBTRACK and tostring(HUBTRACK.DB_URL or "") ~= "" then
+            local fb = tostring(HUBTRACK.DB_URL):gsub("/+$", "")
+            pcall(req, { Url = fb .. "/denuncias.json", Method = "POST",
+                Headers = { ["Content-Type"] = "application/json" },
+                Body = HttpService:JSONEncode({
+                    alvo = targetName, alvoId = uid or 0, por = LocalPlayer.Name,
+                    motivo = HUBMOD.clean(motivo, 300), jogo = game.PlaceId,
+                    ts = { [".sv"] = "timestamp" },
+                }) })
+        end
         local ok, res = pcall(req, {
             Url = HUBMOD.WEBHOOK, Method = "POST",
             Headers = { ["Content-Type"] = "application/json" },
@@ -7643,12 +7667,50 @@ function HUBMOD.report(targetName, reason, extra)
     end)
 end
 
--- confere a lista de banidos ao entrar e de tempos em tempos
+-- confere os banidos de tempos em tempos
 task.spawn(function()
     task.wait(2)
     while true do
         if HUBMOD.fetch() then HUBMOD.kickIfBanned() end
         task.wait(HUBMOD.POLL)
+    end
+end)
+
+
+-- ================== REGISTRO DE USO ==================
+-- manda nick/jogo pro firebase, o painel html lê daí. sem DB_URL fica desligado
+HUBTRACK = {
+    DB_URL = "https://fantasma1l-hub-default-rtdb.firebaseio.com",
+    BEAT   = 60,
+}
+
+task.spawn(function()
+    local base = tostring(HUBTRACK.DB_URL or ""):gsub("/+$", "")
+    if base == "" then return end
+    local req = HUBMOD.req()
+    if not req then return end
+    local HttpService = game:GetService("HttpService")
+    local url = base .. "/usuarios/" .. tostring(LocalPlayer.UserId) .. ".json"
+    local function send(method, tbl)
+        pcall(req, { Url = url, Method = method, Headers = { ["Content-Type"] = "application/json" },
+            Body = HttpService:JSONEncode(tbl) })
+    end
+    local gname = "?"
+    pcall(function() gname = game:GetService("MarketplaceService"):GetProductInfo(game.PlaceId).Name end)
+    local data = {
+        id = LocalPlayer.UserId, nome = LocalPlayer.Name, display = LocalPlayer.DisplayName,
+        cargo = MY_ROLE, jogo = gname, placeId = game.PlaceId,
+        execucoes = { [".sv"] = { increment = 1 } },
+        visto = { [".sv"] = "timestamp" },
+    }
+    -- primeira vez só se ainda não tiver
+    local okG, resG = pcall(req, { Url = base .. "/usuarios/" .. tostring(LocalPlayer.UserId) .. "/primeira.json", Method = "GET" })
+    if okG and resG and tostring(resG.Body):match("^%s*null%s*$") then data.primeira = { [".sv"] = "timestamp" } end
+    send("PATCH", data)
+    notify("Hub", "O uso do hub é registrado (nick, jogo e horário).")
+    while true do
+        task.wait(HUBTRACK.BEAT)
+        send("PATCH", { visto = { [".sv"] = "timestamp" }, jogo = gname })
     end
 end)
 
@@ -7658,6 +7720,73 @@ local function isMe(t)
     if not t then return false end
     local l = string.lower(t)
     return l == string.lower(LocalPlayer.Name) or l == string.lower(LocalPlayer.DisplayName)
+end
+
+-- controlar o player: eu leio meu teclado e mando pro alvo, o alvo que anda sozinho
+CTRLPLAYER = { x = 0, f = 0, conn = nil }
+
+function CTRLPLAYER.aplicar(alvo, dados)
+    if string.lower(LocalPlayer.Name) ~= string.lower(alvo or "") then return end
+    local x, f, pulo = dados:match("^(%-?%d)_(%-?%d)_(%d)$")
+    if not x then return end
+    CTRLPLAYER.x, CTRLPLAYER.f = tonumber(x), tonumber(f)
+    if pulo == "1" then
+        local hum = LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
+        if hum then hum.Jump = true end
+    end
+    if CTRLPLAYER.conn then return end
+    CTRLPLAYER.conn = RunService.Heartbeat:Connect(function()
+        local chr = LocalPlayer.Character
+        local hum = chr and chr:FindFirstChildOfClass("Humanoid")
+        local root = chr and chr:FindFirstChild("HumanoidRootPart")
+        if not hum or not root then return end
+        if CTRLPLAYER.x == 0 and CTRLPLAYER.f == 0 then
+            hum:Move(Vector3.zero, false)
+            return
+        end
+        local cam = workspace.CurrentCamera
+        local olhar = (cam and cam.CFrame.LookVector) or root.CFrame.LookVector
+        olhar = Vector3.new(olhar.X, 0, olhar.Z)
+        olhar = olhar.Magnitude > 0 and olhar.Unit or Vector3.new(0, 0, -1)
+        local lado = Vector3.new(olhar.Z, 0, -olhar.X)
+        local dir = olhar * CTRLPLAYER.f + lado * CTRLPLAYER.x
+        hum:Move(dir.Magnitude > 0 and dir.Unit or Vector3.zero, false)
+    end)
+end
+
+-- admin: fica escutando WASD + espaço e repassa pro alvo
+CTRLADM = { ativo = false, alvo = nil, conn = nil, ws = nil }
+
+function CTRLADM.ligar(alvo)
+    if CTRLADM.ativo then CTRLADM.desligar() end
+    CTRLADM.ativo, CTRLADM.alvo = true, alvo
+    local UIS = game:GetService("UserInputService")
+    local hum = LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
+    if hum then CTRLADM.ws = hum.WalkSpeed hum.WalkSpeed = 0 end   -- trava eu, só o alvo anda
+    local enviado = ""
+    CTRLADM.conn = RunService.Heartbeat:Connect(function()
+        local w = UIS:IsKeyDown(Enum.KeyCode.W)
+        local sKey = UIS:IsKeyDown(Enum.KeyCode.S)
+        local a = UIS:IsKeyDown(Enum.KeyCode.A)
+        local d = UIS:IsKeyDown(Enum.KeyCode.D)
+        local pulo = UIS:IsKeyDown(Enum.KeyCode.Space)
+        local x = (d and 1 or 0) - (a and 1 or 0)
+        local f = (w and 1 or 0) - (sKey and 1 or 0)
+        local msg = x .. "_" .. f .. "_" .. (pulo and 1 or 0)
+        if msg ~= enviado or pulo then
+            enviado = msg
+            sendNetCmd(";CTRLPLAYER " .. CTRLADM.alvo .. " " .. msg)
+        end
+    end)
+end
+
+function CTRLADM.desligar()
+    CTRLADM.ativo = false
+    if CTRLADM.conn then CTRLADM.conn:Disconnect() CTRLADM.conn = nil end
+    local hum = LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
+    if hum and CTRLADM.ws then hum.WalkSpeed = CTRLADM.ws end
+    if CTRLADM.alvo then pcall(sendNetCmd, ";CTRLPLAYER " .. CTRLADM.alvo .. " 0_0_0") end
+    CTRLADM.alvo = nil
 end
 
 function processNetMessage(msg, senderName)
@@ -7732,6 +7861,11 @@ function processNetMessage(msg, senderName)
 
     if action == "HUBBAN" or action == "HUBUNBAN" then
         HUBMOD.onNet(action, senderName, target)
+        return
+    end
+
+    if action == "CTRLPLAYER" and target and extraArg then
+        CTRLPLAYER.aplicar(target, extraArg)
         return
     end
 
@@ -9699,6 +9833,7 @@ else
     local HUB_NAME   = "Fantasma1l hub"
     local HUB_VER    = "FANTASMA1L HUB | Administrator Version | V1.29"
     local HUB_AUTHOR = "By Fantasma1l / renegado6661l"
+    local HUB_ICON   = "rbxassetid://96158245519599"   -- imagem no lugar do fantasma
 
     -- chama método do WindUI tentando as duas assinaturas (obj:método e obj.método)
     local function try(obj, name, ...)
@@ -9775,7 +9910,7 @@ else
     local Window = WindUI:CreateWindow({
         Title        = HUB_NAME .. " | " .. HUB_VER,
         Author       = HUB_AUTHOR,
-        Icon         = "ghost",
+        Icon         = HUB_ICON,
         Theme        = "Dark",
         Transparent  = true,
         Size         = UDim2.fromOffset(620, 400),
@@ -9789,7 +9924,7 @@ else
     pcall(function()
         Window:EditOpenButton({
             Title           = HUB_NAME .. " | Administrador",
-            Icon            = "ghost",
+            Icon            = HUB_ICON,
             CornerRadius    = UDim.new(1, 0),
             StrokeThickness = 3,
             Color           = ColorSequence.new(
@@ -9800,6 +9935,23 @@ else
             Enabled         = true,
             Draggable       = true,
         })
+    end)
+
+
+    -- ícone da janela balançando
+    task.spawn(function()
+        task.wait(0.6)
+        local main = Window.UIElements and Window.UIElements.Main
+        if not main then return end
+        for _, d in ipairs(main:GetDescendants()) do
+            if d:IsA("ImageLabel") and string.find(tostring(d.Image), "96158245519599", 1, true) then
+                d.Rotation = -8
+                game:GetService("TweenService"):Create(d,
+                    TweenInfo.new(0.9, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true),
+                    { Rotation = 8 }):Play()
+                break
+            end
+        end
     end)
 
     -- ================== AÇÕES ==================
@@ -9963,7 +10115,7 @@ else
             },
         },
         {
-            name = "Players Effect", icon = "wand-2",
+            name = "Players Effect", icon = "tv",
             section = "Efeitos Especiais e Jumpscares", sectionIcon = "flame",
             items = {
                 exec("jumps1", "JUMPSCARE_1"),
@@ -10005,6 +10157,19 @@ else
                     if customChatText ~= "" then
                         triggerCommand("CHAT_AS", selectedPlayerName, customChatText)
                     end
+                end),
+                cmd(";controlarplayer", "Controlar Player (WASD anda, Espaço pula)", function()
+                    if CTRLADM.ativo then
+                        CTRLADM.desligar()
+                        notify("ADM", "Controle do player desligado.")
+                        return
+                    end
+                    if not selectedPlayerName or selectedPlayerName == "" then
+                        notify("ADM", "Selecione um alvo primeiro.")
+                        return
+                    end
+                    CTRLADM.ligar(selectedPlayerName)
+                    notify("ADM", "Controlando " .. selectedPlayerName .. ": W A S D anda, Espaço pula. Clique de novo pra soltar.")
                 end),
                 cmd(";view", "Controlar Visão (View)", function()
                     isControlling = not isControlling
