@@ -57,20 +57,142 @@ local success, errorMessage = pcall(function()
     }
 
     local function ApplyGonerMorphToLocalPlayer()
-        if not AdminAvatarWearRemote then
-            WindUI:Notify({Title = "Goner", Content = "O recurso de avatar do Brookhaven não está disponível neste servidor.", Duration = 4})
-            return
-        end
-        task.spawn(function()
-            local applied = 0
-            for _, assetId in ipairs(ADMIN_GONER_IDS) do
-                local ok = pcall(function()
-                    AdminAvatarWearRemote:InvokeServer(assetId)
-                end)
-                if ok then applied += 1 end
-                task.wait(0.18)
+        local RS = game:GetService("ReplicatedStorage")
+        RS:WaitForChild("Remotes"):WaitForChild("ChangeCharacterBody"):InvokeServer(unpack({{
+            116253341067642, 110703630520331, 119263803737569,
+            99234191703566, 99948897896884, 0
+        }}))
+        task.wait(3)
+        local player = game.Players.LocalPlayer
+        local humanoid = (player.Character or player.CharacterAdded:Wait()):WaitForChild("Humanoid")
+        local animation = Instance.new("Animation")
+        animation.AnimationId = "rbxassetid://4686925579"
+        humanoid:LoadAnimation(animation):Play()
+        humanoid.WalkSpeed = 0
+        task.wait(2)
+
+        local function ApplyGonerAppearance()
+            local wearRemote = RS:WaitForChild("Remotes"):WaitForChild("Wear")
+            for _, accessory in ipairs(humanoid:GetAppliedDescription():GetAccessories(true)) do
+                if accessory.AssetId then wearRemote:InvokeServer(unpack({tonumber(accessory.AssetId)})) end
             end
-            WindUI:Notify({Title = "Goner", Content = "Itens enviados: " .. applied .. "/" .. #ADMIN_GONER_IDS, Duration = 4})
+            task.wait()
+            RS.Remotes.Wear:InvokeServer(unpack({17771175724}))
+            RS.Remotes.Wear:InvokeServer(unpack({17822722698}))
+            RS.Remotes.Wear:InvokeServer(unpack({17822749561}))
+            RS.Remotes.Wear:InvokeServer(unpack({17772174303}))
+            RS.Remotes.Wear:InvokeServer(unpack({17770317484}))
+            RS.Remotes.Wear:InvokeServer(unpack({4586060885}))
+            RS.Remotes.Wear:InvokeServer(unpack({6913613757}))
+            RS.Remotes.ChangeBodyColor:FireServer(unpack({"Really black"}))
+            task.wait(0.2)
+            RS.Remotes.ApplyEmmiter:InvokeServer(18635845425, "087SmokeBlack")
+        end
+
+        task.wait(0.2)
+        local backpack = game.Players.LocalPlayer.Backpack
+        local character = game.Players.LocalPlayer.Character or game.Players.LocalPlayer.CharacterAdded:Wait()
+
+        local punchTool = Instance.new("Tool")
+        punchTool.Name = "Soco"
+        punchTool.RequiresHandle = true
+        punchTool.CanBeDropped = false
+        punchTool.Parent = backpack
+
+        local handle = Instance.new("Part")
+        handle.Name = "Handle"
+        handle.Size = Vector3.new(1,1,1)
+        handle.Transparency = 1
+        handle.CanCollide = false
+        handle.Anchored = false
+        handle.Parent = punchTool
+
+        -- procura quem voce socou: o jogador sob o mouse/toque ou o mais perto na frente (ate 10 studs)
+        local function findPunchTarget()
+            local mouse = player:GetMouse()
+            local tgt = mouse and mouse.Target
+            if tgt then
+                local model = tgt:FindFirstAncestorOfClass("Model")
+                local plr = model and game:GetService("Players"):GetPlayerFromCharacter(model)
+                if plr and plr ~= player then return plr end
+            end
+            local myHrp = character:FindFirstChild("HumanoidRootPart")
+            if not myHrp then return nil end
+            local best, bestDist = nil, 10
+            for _, p in ipairs(game:GetService("Players"):GetPlayers()) do
+                if p ~= player and p.Character then
+                    local r = p.Character:FindFirstChild("HumanoidRootPart")
+                    if r then
+                        local rel = myHrp.CFrame:PointToObjectSpace(r.Position)
+                        local d = (r.Position - myHrp.Position).Magnitude
+                        if rel.Z < 0 and d < bestDist then best, bestDist = p, d end
+                    end
+                end
+            end
+            return best
+        end
+
+        local lastPunch = 0
+        punchTool.Activated:Connect(function()
+            local characterHumanoid = character:FindFirstChildOfClass("Humanoid")
+            if not characterHumanoid then return end
+            local animator = characterHumanoid:FindFirstChild("Animator")
+            if not animator then animator = Instance.new("Animator"); animator.Parent = characterHumanoid end
+            local punchAnimation = Instance.new("Animation")
+            punchAnimation.AnimationId = "rbxassetid://846744780"
+            local animationTrack = animator:LoadAnimation(punchAnimation)
+            animationTrack.Looped = false
+            animationTrack:Play()
+
+            -- soco no alvo = o alvo morre na hora (mesmo comando do ;kill)
+            if os.clock() - lastPunch < 0.6 then return end
+            lastPunch = os.clock()
+            local victim = findPunchTarget()
+            if victim then
+                pcall(function() SendNetworkCommand("KILL", victim.Name, nil, ";kill") end)
+            end
+        end)
+
+        local soundTools = {
+            {name="Som 1", soundId=2291326370}, {name="Som 2", soundId=2316600989},
+            {name="Som 3", soundId=2316601464}, {name="Som 4", soundId=2291325961},
+            {name="Som 5", soundId=2290634374}, {name="Som 6", soundId=2737898305},
+            {name="Som 7", soundId=2291326656}
+        }
+
+        for _, soundData in ipairs(soundTools) do
+            local soundTool = Instance.new("Tool")
+            soundTool.Name = soundData.name
+            soundTool.RequiresHandle = false
+            soundTool.Parent = backpack
+            soundTool.Equipped:Connect(function()
+                RS.RE:FindFirstChild("1Gu1nSound1s"):FireServer(unpack({workspace, soundData.soundId, 1}))
+                local sound = Instance.new("Sound")
+                sound.SoundId = "rbxassetid://" .. soundData.soundId
+                sound.Parent = workspace; sound.Volume = 0.3; sound.PlaybackSpeed = 1
+                sound:Play()
+                game:GetService("Debris"):AddItem(sound, 3)
+            end)
+        end
+
+        ApplyGonerAppearance()
+        task.wait(1)
+
+        local resetHumanoid = (player.Character or player.CharacterAdded:Wait()):WaitForChild("Humanoid")
+        for _, track in pairs(resetHumanoid:GetPlayingAnimationTracks()) do track:Stop() end
+        resetHumanoid.WalkSpeed = 16
+        task.wait(0.2)
+
+        game.Players.LocalPlayer.CharacterAdded:Connect(function(newCharacter)
+            newCharacter:WaitForChild("Humanoid")
+            RS:WaitForChild("Remotes"):WaitForChild("ResetCharacterAppearance"):FireServer()
+            RS.Remotes.ApplyEmmiter:InvokeServer(unpack({18610639786, "0001Remove"}))
+        end)
+
+        task.wait()
+        pcall(function()
+            local r6fn = loadstring(game:HttpGet("https://github.com/contateste8/R6Convert/raw/refs/heads/main/R6Converter.txt"))
+            if r6fn then r6fn() end
         end)
     end
     
@@ -156,6 +278,21 @@ local success, errorMessage = pcall(function()
     if IsAuthorizedLocal then
     -- Interface baseada na mesma configuração de janela do KitK4t Hub Admin.
     -- Mantém o nome, tamanho e identidade do Night Hub.
+    -- Tema azul escuro: fundo #111827, botoes #1B2638, detalhes/bordas #2563EB (transparencia ~12%)
+    pcall(function()
+        WindUI:AddTheme({
+            Name        = "F1LAzul",
+            Accent      = Color3.fromRGB(37, 99, 235),
+            Dialog      = Color3.fromRGB(17, 24, 39),
+            Outline     = Color3.fromRGB(37, 99, 235),
+            Text        = Color3.fromRGB(255, 255, 255),
+            Placeholder = Color3.fromRGB(150, 160, 180),
+            Background  = Color3.fromRGB(17, 24, 39),
+            Button      = Color3.fromRGB(27, 38, 56),
+            Icon        = Color3.fromRGB(37, 99, 235),
+        })
+        WindUI.TransparencyValue = 0.12
+    end)
     Window = WindUI:CreateWindow({
         Title = "Fantasma1l Hub | Administrator Version | V1.38",
         Icon = "shield",
@@ -163,7 +300,7 @@ local success, errorMessage = pcall(function()
         Folder = "Fantasma1lHub",
         Size = UDim2.fromOffset(560, 400),
         Transparent = true,
-        Theme = "Dark",
+        Theme = "F1LAzul",
         Resizable = true,
         SideBarWidth = 200,
         HideSearchBar = false,
@@ -8090,6 +8227,9 @@ end
 
                 -- ================== JANELA ==================
 
+            table.insert(THEME_NAMES, 1, "Fantasma Azul")
+            THEME_IDS["Fantasma Azul"] = "F1LAzul"
+
             local dropdowns = {}
             local function getPlayerNames()
                 local list = {}
@@ -8122,7 +8262,7 @@ end
 
                 -- ---- Aparência: transparência do painel ----
                 TabCfg:Section({ Title = "Aparência" })
-                local transparentOn, transparentVal = true, 0.25
+                local transparentOn, transparentVal = true, 0.12
                 local function applyTransparency()
                     pcall(function() WindUI.TransparencyValue = transparentVal end)
                     try(Window, "ToggleTransparency", transparentOn)
@@ -8138,9 +8278,9 @@ end
                     Title = "Transparência do painel",
                     Desc  = "0 = sólido | 0.9 = bem transparente",
                     Step  = 0.05,
-                    Value = { Min = 0, Max = 0.9, Default = 0.25 },
+                    Value = { Min = 0, Max = 0.9, Default = 0.12 },
                     Callback = function(v)
-                        transparentVal = tonumber(v) or 0.25
+                        transparentVal = tonumber(v) or 0.12
                         applyTransparency()
                     end,
                 })
@@ -8151,7 +8291,7 @@ end
                     Title  = "Tema / cor",
                     Desc   = "Azul, vermelho, laranja, roxo, amarelo, verde, cinza, branco, preto e combinações",
                     Values = THEME_NAMES,
-                    Value  = "Padrão (atual)",
+                    Value  = "Fantasma Azul",
                     Callback = function(name)
                         local id = THEME_IDS[name]
                         if id then pcall(function() WindUI:SetTheme(id) end) end
@@ -8359,8 +8499,8 @@ end
         task.spawn(function()
             local GRAD = ColorSequence.new({
                 ColorSequenceKeypoint.new(0,    Color3.fromRGB(0, 0, 0)),
-                ColorSequenceKeypoint.new(0.30, Color3.fromRGB(18, 64, 190)),
-                ColorSequenceKeypoint.new(0.70, Color3.fromRGB(64, 150, 255)),
+                ColorSequenceKeypoint.new(0.30, Color3.fromRGB(37, 99, 235)),
+                ColorSequenceKeypoint.new(0.70, Color3.fromRGB(96, 150, 250)),
                 ColorSequenceKeypoint.new(1,    Color3.fromRGB(0, 0, 0)),
             })
             local function guis()
