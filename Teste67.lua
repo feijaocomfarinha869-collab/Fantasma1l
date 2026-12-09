@@ -1,4 +1,3 @@
-
 local success, errorMessage = pcall(function()
     local Players = game:GetService("Players")
     local LocalPlayer = Players.LocalPlayer
